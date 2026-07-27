@@ -1,6 +1,6 @@
 ## ☕ Caffeine Rhythm
 
-- 📘 [Home Wiki](Home)
+- 🏠 [Home](Home)
 
 ---
 
