@@ -1,58 +1,112 @@
-# API 명세서 (P0)
+# 1. 데이터베이스
 
-> Base `/api/v1` · `camelCase` · Access: `Authorization: Bearer` · Refresh: httpOnly 쿠키  
+## 1-1. 저장소
 
-| Depth1 | Depth2 | Request Method | URL | Request body | Response body | HTTP status / Error code | Message |
-|---|---|---|---|---|---|---|---|
-| 인증 | OAuth 시작 | GET | `/oauth2/authorization/{provider}` | — | 프로바이더 로그인으로 리다이렉트 | 302 | — |
-| 인증 | OAuth 콜백 | GET | `/login/oauth2/code/{provider}` | — | 프론트로 리다이렉트 (Access Token 전달, Refresh 쿠키 설정) | 302<br>401 / `OAUTH_FAILED` | 인증에 실패했습니다. |
-| 인증 | 토큰 재발급 | POST | `/api/v1/auth/refresh` | — (Refresh 쿠키) | `{"accessToken":"..."}` | 200<br>401 / `TOKEN_EXPIRED`<br>401 / `TOKEN_INVALID` | 로그인이 만료되었어요. 다시 로그인해 주세요.<br>유효하지 않은 인증 정보예요. |
-| 인증 | 로그아웃 | POST | `/api/v1/auth/logout` | — | — | 204 | — |
-| 사용자 | 내 정보 조회 | GET | `/api/v1/users/me` | — | `{"id":1,"nickname":"유저","ageYears":27,"weightKg":62.5,"sensitivityLevel":3}` | 200<br>401 / `TOKEN_EXPIRED` | 로그인이 만료되었어요. 다시 로그인해 주세요. |
-| 사용자 | 내 정보 수정 | PATCH | `/api/v1/users/me` | `{"nickname":"유저","ageYears":27,"weightKg":64.0,"sensitivityLevel":4}`<br>(보낸 필드만 변경, `null`이면 미입력) | GET과 동일 | 200<br>400 / `INVALID_NICKNAME`<br>400 / `INVALID_BIOMETRIC` | 닉네임은 공백·특수문자 없이 10자 이내로 입력해 주세요.<br>올바른 신체 치수를 입력해 주세요. |
-| 음료 | 목록 조회 | GET | `/api/v1/beverages` | — | `[{"id":1,"name":"아메리카노","category":"COFFEE","containerType":"CUP","servingSizeMl":355,"caffeineMg":125}]` | 200 | — |
-| 리듬 | 미리보기 (비회원) | POST | `/api/v1/rhythms/preview` | `{"schedule":{"focusStartTime":"10:00","focusEndTime":"17:00","sleepTime":"23:00","candidateBeverageIds":[1,4]},"biometricProfile":{"ageYears":27,"weightKg":62.5,"sensitivityLevel":3}}`<br>(생체 정보 생략 시 표준값) | 아래 리듬 응답 참고 | 200<br>400 / `SCHEDULE_OVERLAP`<br>400 / `INVALID_BIOMETRIC`<br>400 / `BEVERAGE_NOT_FOUND` | 집중 시간과 취침 시간은 겹칠 수 없습니다.<br>올바른 신체 치수를 입력해 주세요.<br>선택할 수 없는 음료가 포함되어 있어요. |
-| 리듬 | 저장 | POST | `/api/v1/rhythms` | `{"schedule":{"focusStartTime":"10:00","focusEndTime":"17:00","sleepTime":"23:00","candidateBeverageIds":[1]}}`<br>(생체는 `users`에서 조회) | 아래 리듬 응답 참고 | 201 (신규) / 200 (갱신)<br>400 / `SCHEDULE_OVERLAP`<br>400 / `BEVERAGE_NOT_FOUND`<br>401 / `TOKEN_EXPIRED` | 집중 시간과 취침 시간은 겹칠 수 없습니다.<br>선택할 수 없는 음료가 포함되어 있어요.<br>로그인이 만료되었어요. 다시 로그인해 주세요. |
-| 리듬 | 오늘 조회 | GET | `/api/v1/rhythms/today` | — | 아래 리듬 응답 참고 | 200<br>404 / `RHYTHM_NOT_FOUND`<br>401 / `TOKEN_EXPIRED` | 오늘의 리듬이 아직 없어요.<br>로그인이 만료되었어요. 다시 로그인해 주세요. |
-| 리듬 | 오늘 삭제 | DELETE | `/api/v1/rhythms/today` | — | — | 204<br>404 / `RHYTHM_NOT_FOUND` | 오늘의 리듬이 아직 없어요. |
+| 용도 | 저장소 | 시점 |
+|---|---|---|
+| 사용자·리듬·음료·토큰 | PostgreSQL | P0 |
+| 챗봇 로그 | PostgreSQL (필요 시 NoSQL 검토) | P1 |
 
-**리듬 응답 (preview / 저장 / today 공통)**
+## 1-2. 테이블
 
-```json
-{
-  "businessDate": "2026-08-24",
-  "halfLifeHours": 5.0,
-  "biometricProfile": {
-    "ageYears": 27,
-    "weightKg": 62.5,
-    "sensitivityLevel": 3,
-    "defaultsApplied": []
-  },
-  "thresholds": {
-    "focusLowerMgPerL": 1.4,
-    "focusUpperMgPerL": 4.7,
-    "sleepUpperMgPerL": 1.4
-  },
-  "recommendations": [
-    {
-      "beverageId": 1,
-      "beverageName": "아메리카노",
-      "containerType": "CUP",
-      "startTime": "09:00",
-      "endTime": "11:00",
-      "multiplier": 1.0,
-      "caffeineMg": 125
-    }
-  ],
-  "totalCaffeineMg": 125,
-  "dailyLimitMg": 400,
-  "concentrationCurve": {
-    "intervalMinutes": 10,
-    "points": [{ "at": "2026-08-23T22:00:00Z", "mgPerL": 0.0 }]
-  },
-  "warnings": ["MEDICAL_DISCLAIMER"]
-}
+| 테이블 | 역할 | 핵심 제약 |
+|---|---|---|
+| `users` | 카카오 사용자 + 생체 정보(nullable). `provider`는 `"kakao"` | `UNIQUE (provider, provider_id)` |
+| `beverages` | 음료 마스터 (앱 쓰기 API 없음) | `UNIQUE (name)` |
+| `daily_rhythms` | 하루 리듬 스냅샷 | `UNIQUE (user_id, business_date)` |
+| `refresh_tokens` | Refresh Token 해시 | `UNIQUE (token_hash)` |
+
+- PK는 전부 `INTEGER`. P0 ERD에는 위 4테이블만 둔다.
+- 생체 정보 NULL = 미입력. 표준값(20~39세 / 70kg / 보통)은 계산 시점에만 적용한다.
+- `beverages` ↔ `daily_rhythms`는 FK 없음. 추천은 JSONB 스냅샷이라 마스터 변경과 과거 기록을 분리한다.
+- 예상 농도 곡선은 저장하지 않는다. 추천·반감기·체중으로 재계산한다.
+
+## 1-3. JSONB 개요
+
+| 컬럼 | 내용 |
+|---|---|
+| `schedule` | focusStart/End, sleepTime, candidateBeverageIds |
+| `biometric_snapshot` | 계산에 쓴 최종값 + `defaultsApplied` |
+| `thresholds` | focusLower/Upper, sleepUpper (mg/L) |
+| `recommendations` | beverageId·이름·구간·배수·caffeineMg 배열 (빈 배열 허용) |
+
+## 1-4. 인덱스 (P0)
+
+- `users (provider, provider_id)`
+- `daily_rhythms (user_id, business_date)`
+- `refresh_tokens (token_hash)`, `(user_id)`
+
+## 1-5. 트랜잭션
+
+- 격리: PostgreSQL 기본 **READ COMMITTED**
+- `@Transactional`은 Service에만. 계산·외부 API 호출은 트랜잭션 밖
+- 같은 날 리듬 재제출 → UPSERT (마지막 제출 우선)
+
+***
+
+# 2. REST API
+## 2-1. 공통
+
+| 항목 | 규칙 |
+|---|---|
+| Base | `/api/v1` |
+| 인증 | `Authorization: Bearer {accessToken}` |
+| Refresh | httpOnly · Secure · SameSite=None 쿠키 |
+| 날짜 / 시각 | `YYYY-MM-DD` / `HH:mm` (벽시계) / UTC ISO-8601 |
+| 자정 넘는 구간 | 종료 < 시작이면 다음 날로 해석 |
+
+## 2-2. 상태 코드
+
+| 코드 | 용도 |
+|---|---|
+| 200 / 201 / 204 | 조회·갱신 / 생성 / 삭제·로그아웃 |
+| 400 / 401 / 403 / 404 | 입력·규칙 / 인증 / 권한 / 없음 |
+| 429 / 500 | Rate Limit(P1) / 서버 오류 |
+
+성공 응답은 봉투 없이 본문 그대로. 에러는 ProblemDetail + `code`
+
+## 2-3. 엔드포인트
+
+| Method | 경로 | 인증 | 설명 |
+|---|---|---|---|
+| GET | `/oauth2/authorization/kakao` | — | 카카오 로그인 시작 |
+| GET | `/login/oauth2/code/kakao` | — | 카카오 콜백 |
+| POST | `/api/v1/auth/refresh` | 쿠키 | 토큰 재발급 |
+| POST | `/api/v1/auth/logout` | 필요 | 로그아웃 |
+| GET / PATCH | `/api/v1/users/me` | 필요 | 내 정보 조회·수정 |
+| GET | `/api/v1/beverages` | — | 음료 목록 |
+| POST | `/api/v1/rhythms/preview` | — | 계산만 (비회원) |
+| POST | `/api/v1/rhythms` | 필요 | 계산 + 당일 저장 |
+| GET / DELETE | `/api/v1/rhythms` | 필요 | 당일 조회·삭제 |
+
+- `preview`는 본문에 생체 정보 가능. `POST /rhythms`는 서버의 `users` 값을 사용한다.
+- 리듬 응답에 예상 농도 곡선을 포함한다 (서버 계산, 10분 간격).
+- 비회원 승계는 로그인 후 프론트가 `localStorage` → `POST /rhythms` 1회 호출.
+- 요청/응답 본문은 [API명세서]()
+
+# 3. 코드 아키텍처
+## 3-1. 패키지
+
+```
+com.caffeinerhythm
+├─ global/     config, error, security, support
+├─ auth/       api · application · domain · infra
+├─ user/       api · application · domain · infra
+├─ beverage/   api · application · domain · infra
+└─ rhythm/     api · application · domain(model, calculator) · infra
 ```
 
-- `warnings`: `MEDICAL_DISCLAIMER`(항상) · `YOUTH_ENERGY_DRINK` · `NO_CAFFEINE_TODAY`(추천 없음, 그래도 200)
-- 공통 서버 오류: `500` / `INTERNAL_ERROR` — 일시적인 오류가 발생했어요. 잠시 후 다시 시도해 주세요.
+- 도메인 간 참조는 **ID**. 계산기(`HalfLifeCalculator` 등)는 순수 함수, 프레임워크 의존 없음.
+- 현재 시각은 `Clock` 주입. 상수는 한곳에 모은다.
+
+## 3-2. 예외 처리
+
+```
+BusinessException(ErrorCode)
+        ↓
+GlobalExceptionHandler
+        ↓
+ProblemDetail + HTTP 상태
+```
+
+- 컨트롤러에 `try-catch`를 두지 않는다. 형식 검증은 DTO, 도메인 규칙은 도메인 계층.
