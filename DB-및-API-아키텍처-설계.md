@@ -1,6 +1,6 @@
 # 1. 데이터베이스
 
-- [ERD](https://www.erdcloud.com/d/XvuPpxEzsBmMZjdDG)
+- [ERD Cloud](https://www.erdcloud.com/d/XvuPpxEzsBmMZjdDG)
 
 ## 1-1. 저장소
 
@@ -47,7 +47,7 @@
 ***
 
 # 2. REST API
-- [API명세서]()
+- [API 명세서](API-명세서)
 ## 2-1. 공통
 
 | 항목 | 규칙 |
